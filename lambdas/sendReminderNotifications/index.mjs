@@ -1,5 +1,5 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SESClient, SendEmailCommand } from "@aws-sdk/client-ses";
 
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -10,12 +10,14 @@ const TIME_ZONE = process.env.REMINDER_TIME_ZONE || "UTC";
 const LOCK_MINUTES = 15;
 
 function localDate(timeZone) {
-  return new Intl.DateTimeFormat("en-CA", {
+  const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
 }
 
 async function claimReminder(reminder, now) {
@@ -49,8 +51,11 @@ export const handler = async () => {
   let skipped = 0;
 
   do {
-    const result = await docClient.send(new ScanCommand({
+    const result = await docClient.send(new QueryCommand({
       TableName: TABLE_NAME,
+      IndexName: "DueDateStatusIndex",
+      KeyConditionExpression: "dueDate = :today",
+      ExpressionAttributeValues: { ":today": today },
       ExclusiveStartKey: lastKey,
       ProjectionExpression: "userId, reminderId, #title, dueDate, recipientEmail, extractedText, notificationStatus, notificationLockExpiresAt",
       ExpressionAttributeNames: { "#title": "title" },
@@ -59,7 +64,10 @@ export const handler = async () => {
 
     for (const reminder of result.Items || []) {
       scanned++;
-      if (reminder.dueDate !== today || !reminder.recipientEmail || reminder.notificationStatus === "SENT") {
+      const lockExpired = reminder.notificationStatus === "PROCESSING" &&
+        Number(reminder.notificationLockExpiresAt || 0) < now;
+      if (!reminder.recipientEmail || reminder.notificationStatus === "SENT" ||
+          (reminder.notificationStatus !== "PENDING" && !lockExpired)) {
         skipped++;
         continue;
       }
