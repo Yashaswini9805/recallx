@@ -24,7 +24,7 @@ The frontend must send `contentType` and `fileSize` to `POST /upload-url`, then 
 
 The existing table uses `userId` (partition key) and `reminderId` (sort key). Each reminder stores its verified `recipientEmail`, `notificationStatus`, `dueDate`, and optional OCR fields.
 
-The notification Lambda currently scans the table. This is suitable only for a small learning/demo dataset. For a larger workload, add a due-date GSI (for example, partition key `dueDate`, sort key `notificationStatus`) and query only today's pending reminders. Consider a dedicated queue or scheduler per reminder as volume grows.
+The notification Lambda queries the `DueDateStatusIndex` for the current local date instead of scanning the whole table. It collects all query pages before changing notification status because that status is the GSI sort key. For very high volume, consider a queue or per-reminder scheduler.
 
 ## Least-privilege IAM checklist
 
@@ -38,14 +38,9 @@ Create a separate execution role for each Lambda. Do not attach AWS managed Full
 
 Add CloudWatch Logs permissions for each function. Add an S3 bucket policy that blocks public access and enforces TLS. Configure the S3 trigger to invoke only the OCR function. Review exact resource ARNs and account/region values before deployment.
 
-## Frontend and OAuth work still required
+## Frontend and OAuth security status
 
-The current frontend is a single HTML file and still stores access tokens in localStorage. Before treating it as production-ready:
-1. Implement OAuth authorization-code flow with PKCE and a cryptographically random `state` value; validate state on callback.
-2. Prefer a backend-for-frontend or another carefully reviewed token-storage approach for a production application. Do not put a client secret in browser code.
-3. Move environment-specific public settings into a build/deployment configuration and set exact Cognito callback/logout URLs and API CORS origins.
-4. Ensure the frontend sends the image's actual MIME type and byte size to `POST /upload-url`, checks the S3 PUT response, and displays OCR failure states.
-5. Add CSP and other appropriate security headers when hosting the frontend.
+The frontend now uses authorization-code flow with PKCE (S256), validates a cryptographically random `state` value, and stores tokens in sessionStorage rather than localStorage. The frontend sends the actual MIME type and file size to `POST /upload-url`, checks the S3 PUT response, and loads deployment values from an ignored `frontend/config.js` file. Copy `frontend/config.example.js` to create it. SessionStorage is still accessible to same-origin JavaScript; use a backend-for-frontend with Secure, HttpOnly, SameSite cookies and a strong Content Security Policy for stronger production isolation. Do not put a Cognito client secret in browser code.
 
 ## Important delivery semantics
 
@@ -64,7 +59,7 @@ The OCR function rethrows failures so the S3/Lambda retry and failure-destinatio
 
 ## Scope and limitations
 
-These changes harden the backend handlers, but they do not by themselves deploy or validate AWS resources. The existing frontend OAuth/token flow, infrastructure-as-code, automated integration tests, monitoring, and scale-oriented due-date index remain follow-up work. Do not describe this repository as production-ready until those items are implemented and tested in the target AWS account.
+These changes harden the backend handlers and add a starter SAM template plus focused unit/static checks, but they do not deploy or validate AWS resources. End-to-end AWS integration tests, CloudWatch alarms/dashboards, S3 event wiring, the existing-table migration, and stronger exactly-once notification handling remain follow-up work. Do not describe this repository as production-ready until those items are implemented and tested in the target AWS account.
 
 
 ## Infrastructure deployment with AWS SAM
