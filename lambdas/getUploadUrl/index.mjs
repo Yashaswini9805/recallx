@@ -3,18 +3,13 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "crypto";
+import { getAllowedImageExtension, isValidUploadSize } from "./validation.mjs";
 
 const s3 = new S3Client({});
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const BUCKET = process.env.UPLOADS_BUCKET;
 const TABLE_NAME = process.env.REMINDERS_TABLE || "Reminders";
 const MAX_FILE_BYTES = Number(process.env.MAX_UPLOAD_BYTES || 5 * 1024 * 1024);
-const ALLOWED_TYPES = new Map([
-  ["image/jpeg", "jpg"],
-  ["image/png", "png"],
-  ["image/webp", "webp"],
-]);
-
 const json = (statusCode, body) => ({
   statusCode,
   headers: { "Content-Type": "application/json" },
@@ -38,12 +33,12 @@ export const handler = async (event) => {
     }
 
     const { reminderId, contentType, fileSize } = body;
-    const extension = ALLOWED_TYPES.get(contentType);
+    const extension = getAllowedImageExtension(contentType);
     if (typeof reminderId !== "string" || !/^[0-9a-f-]{36}$/i.test(reminderId)) {
       return json(400, { error: "A valid reminder ID is required." });
     }
     if (!extension) return json(400, { error: "Only JPEG, PNG and WebP images are supported." });
-    if (!Number.isInteger(fileSize) || fileSize < 1 || fileSize > MAX_FILE_BYTES) {
+    if (!isValidUploadSize(fileSize, MAX_FILE_BYTES)) {
       return json(400, { error: `Image must be between 1 byte and ${MAX_FILE_BYTES} bytes.` });
     }
 
