@@ -306,18 +306,39 @@
 
 <div id="toast" class="toast"></div>
 
+<script src="./config.js"></script>
 <script>
 // ---- CONFIGURATION ----
 const CONFIG = {
-  cognitoDomain: "https://ap-south-1wabtq4ydy.auth.ap-south-1.amazoncognito.com",
-  clientId: "7jdm94cpgifht2vms9kupbe0ld",
-  redirectUri: "http://localhost:3000",
-  apiBase: "https://vpmsr6ki33.execute-api.ap-south-1.amazonaws.com"
+  cognitoDomain: window.RECALLX_CONFIG?.cognitoDomain || "https://YOUR_COGNITO_DOMAIN.auth.YOUR_REGION.amazoncognito.com",
+  clientId: window.RECALLX_CONFIG?.clientId || "YOUR_PUBLIC_COGNITO_APP_CLIENT_ID",
+  redirectUri: window.RECALLX_CONFIG?.redirectUri || window.location.origin,
+  apiBase: window.RECALLX_CONFIG?.apiBase || "https://YOUR_API_ID.execute-api.YOUR_REGION.amazonaws.com"
 };
 
 // ---- STATE ----
-let accessToken = localStorage.getItem("recallx_access_token");
-let tokenExpiry = parseInt(localStorage.getItem("recallx_token_expiry") || "0", 10);
+// Session storage limits token persistence to this browser tab/session.
+// For a production app with higher assurance requirements, use a backend-for-frontend
+// and HttpOnly, Secure, SameSite cookies instead of exposing tokens to browser JS.
+let accessToken = sessionStorage.getItem("recallx_access_token");
+let tokenExpiry = parseInt(sessionStorage.getItem("recallx_token_expiry") || "0", 10);
+
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function randomVerifier() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return base64UrlEncode(bytes);
+}
+
+async function createCodeChallenge(verifier) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return base64UrlEncode(new Uint8Array(digest));
+}
 
 // ---- DOM refs ----
 const loginScreen = document.getElementById("loginScreen");
@@ -343,24 +364,55 @@ function isLoggedIn() {
   return accessToken && Date.now() < tokenExpiry;
 }
 
-function goToLogin() {
-  const url = `${CONFIG.cognitoDomain}/login?client_id=${CONFIG.clientId}&response_type=code&scope=openid+email&redirect_uri=${encodeURIComponent(CONFIG.redirectUri)}`;
-  window.location.href = url;
+async function goToLogin() {
+  if (!window.isSecureContext && location.hostname !== "localhost") {
+    showToast("Sign-in requires HTTPS.", true);
+    return;
+  }
+  const verifier = randomVerifier();
+  const challenge = await createCodeChallenge(verifier);
+  const stateBytes = new Uint8Array(24);
+  crypto.getRandomValues(stateBytes);
+  const state = base64UrlEncode(stateBytes);
+  sessionStorage.setItem("recallx_pkce_verifier", verifier);
+  sessionStorage.setItem("recallx_oauth_state", state);
+
+  const params = new URLSearchParams({
+    client_id: CONFIG.clientId,
+    response_type: "code",
+    scope: "openid email aws.cognito.signin.user.admin",
+    redirect_uri: CONFIG.redirectUri,
+    code_challenge_method: "S256",
+    code_challenge: challenge,
+    state
+  });
+  window.location.href = `${CONFIG.cognitoDomain}/oauth2/authorize?${params.toString()}`;
 }
 
 function logout() {
-  localStorage.removeItem("recallx_access_token");
-  localStorage.removeItem("recallx_token_expiry");
+  sessionStorage.removeItem("recallx_access_token");
+  sessionStorage.removeItem("recallx_token_expiry");
+  sessionStorage.removeItem("recallx_pkce_verifier");
+  sessionStorage.removeItem("recallx_oauth_state");
   accessToken = null;
-  window.location.href = CONFIG.redirectUri;
+  window.location.href = `${CONFIG.cognitoDomain}/logout?client_id=${CONFIG.clientId}&logout_uri=${encodeURIComponent(CONFIG.redirectUri)}`;
 }
 
-async function exchangeCodeForToken(code) {
+async function exchangeCodeForToken(code, returnedState) {
+  const expectedState = sessionStorage.getItem("recallx_oauth_state");
+  const verifier = sessionStorage.getItem("recallx_pkce_verifier");
+  sessionStorage.removeItem("recallx_oauth_state");
+  sessionStorage.removeItem("recallx_pkce_verifier");
+  if (!expectedState || !returnedState || returnedState !== expectedState || !verifier) {
+    throw new Error("Sign-in verification failed. Please sign in again.");
+  }
+
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     client_id: CONFIG.clientId,
     code: code,
-    redirect_uri: CONFIG.redirectUri
+    redirect_uri: CONFIG.redirectUri,
+    code_verifier: verifier
   });
 
   const res = await fetch(`${CONFIG.cognitoDomain}/oauth2/token`, {
@@ -376,8 +428,8 @@ async function exchangeCodeForToken(code) {
   const data = await res.json();
   accessToken = data.access_token;
   tokenExpiry = Date.now() + (data.expires_in * 1000) - 5000;
-  localStorage.setItem("recallx_access_token", accessToken);
-  localStorage.setItem("recallx_token_expiry", tokenExpiry.toString());
+  sessionStorage.setItem("recallx_access_token", accessToken);
+  sessionStorage.setItem("recallx_token_expiry", tokenExpiry.toString());
 }
 
 async function apiFetch(path, options = {}) {
@@ -471,14 +523,17 @@ async function addReminder() {
       const { uploadUrl } = await apiFetch("/upload-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reminderId: created.reminderId, fileName: file.name })
+        body: JSON.stringify({ reminderId: created.reminderId, contentType: file.type, fileSize: file.size })
       });
 
-      await fetch(uploadUrl, {
+      const uploadResponse = await fetch(uploadUrl, {
         method: "PUT",
-        headers: { "Content-Type": "image/jpeg" },
+        headers: { "Content-Type": file.type },
         body: file
       });
+      if (!uploadResponse.ok) {
+        throw new Error("Image upload failed. Please try again.");
+      }
 
       showToast("Reminder added — reading your photo now…");
       setTimeout(loadReminders, 4000);
@@ -503,11 +558,13 @@ async function init() {
   const params = new URLSearchParams(window.location.search);
   const code = params.get("code");
 
+  const returnedState = params.get("state");
   if (code && !isLoggedIn()) {
     try {
-      await exchangeCodeForToken(code);
+      await exchangeCodeForToken(code, returnedState);
       window.history.replaceState({}, document.title, CONFIG.redirectUri);
     } catch (err) {
+      window.history.replaceState({}, document.title, CONFIG.redirectUri);
       showToast(err.message, true);
     }
   }

@@ -95,19 +95,25 @@ This project was built and deployed via the AWS Console for learning purposes. T
 
 ## Known limitations (by design, for a learning project)
 
-- **SES sandbox mode** — can currently only send to a single verified address; moving to production requires an AWS support request
-- **Broad IAM permissions** — Lambdas use managed `FullAccess` policies for simplicity; a production version would scope these to least-privilege
-- **Hardcoded config** — the frontend has config values inline rather than in environment variables
-- **No infrastructure-as-code** — everything was built via the AWS Console; a next step would be defining this in Terraform or AWS SAM/CDK for reproducibility
-- **Single notification recipient** — emails currently go to one hardcoded address rather than each user's own email
+- **SES sandbox mode** — recipient addresses must be verified while the account remains in the SES sandbox; request production access before sending to arbitrary users
+- **IAM must be configured separately** — create and attach the least-privilege policies described in [the security and deployment guide](docs/SECURITY_AND_DEPLOYMENT.md); do not use FullAccess policies
+- **Frontend deployment configuration is external** — copy `frontend/config.example.js` to the ignored `frontend/config.js` and fill in your own Cognito/API values
+- **SAM template is a starter, not a verified deployment** — review `template.yaml`, configure the S3 event notification, and validate in a fresh/test AWS stack
+- **Browser token storage remains a trade-off** — OAuth PKCE and state validation are implemented, but sessionStorage is accessible to same-origin JavaScript; use a backend-for-frontend for stronger production isolation
+- **Notification delivery is not exactly-once** — conditional claims reduce duplicate sends, but an outbox/queue and reconciliation are recommended for stronger guarantees
 
-## What I'd do next
+## Security hardening branch
 
-- Move to Terraform/CDK so the whole stack is reproducible and version-controlled
-- Scope IAM roles to least-privilege per function
-- Pull recipient email from the authenticated user's Cognito attributes instead of hardcoding it
-- Move the frontend to S3 + CloudFront with a real domain
-- Add CloudWatch alarms on Lambda errors and a dead-letter queue for failed OCR jobs
+The `hardening/security-reliability` branch contains improved backend validation, Cognito-verified notification recipients, safer presigned uploads, OCR cleanup and failure status handling, conditional notification claims, OAuth PKCE/state validation, a starter AWS SAM template, per-function dependency manifests, and frontend configuration examples. See [docs/SECURITY_AND_DEPLOYMENT.md](docs/SECURITY_AND_DEPLOYMENT.md) for deployment, IAM, S3 trigger wiring, migration and release checks. Run `bash scripts/validate.sh` for local syntax checks.
+
+## Release gates still outstanding
+
+- Run `npm test` and `npm run validate`; review the GitHub Actions result
+- Run `sam validate --lint` and resolve any template validation findings
+- Deploy only to a fresh/test AWS stack after confirming the Cognito scopes, Tesseract layer, SES identity and frontend origin
+- Configure the S3 object-created notification as described in the deployment guide
+- Run end-to-end tests with two separate Cognito users, then verify OCR, SES delivery, retries and the failure queue
+- Add CloudWatch alarms/dashboards and a production-grade notification outbox or reconciliation process before claiming production readiness
 
 ## What I learned
 

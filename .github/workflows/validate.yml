@@ -1,0 +1,25 @@
+name: RecallX validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "hardening/**"]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run static validation and unit tests
+        run: bash scripts/validate.sh
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+      - name: Validate AWS SAM template
+        run: sam validate --lint --template-file template.yaml
+      - name: Build Lambda packages with SAM
+        run: sam build --template-file template.yaml

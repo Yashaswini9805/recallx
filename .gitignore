@@ -1,0 +1,7 @@
+# Local deployment configuration
+frontend/config.js
+.env
+.env.*
+!.env.example
+node_modules/
+.aws-sam/
