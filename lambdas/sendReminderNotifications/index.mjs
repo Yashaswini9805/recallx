@@ -1,35 +1,104 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SESClient, SendEmailCommand } from "@aws-sdk/client-ses";
 
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const ses = new SESClient({});
+const TABLE_NAME = process.env.REMINDERS_TABLE || "Reminders";
+const SENDER_EMAIL = process.env.SENDER_EMAIL;
+const TIME_ZONE = process.env.REMINDER_TIME_ZONE || "UTC";
+const LOCK_MINUTES = 15;
 
-const SENDER_EMAIL = "yashaswinikyashu01@gmail.com"; // keep your real one here
+function localDate(timeZone) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+async function claimReminder(reminder, now) {
+  try {
+    await docClient.send(new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: { userId: reminder.userId, reminderId: reminder.reminderId },
+      UpdateExpression: "SET notificationStatus = :processing, notificationLockExpiresAt = :lock",
+      ConditionExpression: "attribute_not_exists(notificationStatus) OR notificationStatus = :pending OR (notificationStatus = :processing AND notificationLockExpiresAt < :now)",
+      ExpressionAttributeValues: {
+        ":processing": "PROCESSING",
+        ":pending": "PENDING",
+        ":lock": now + LOCK_MINUTES * 60,
+        ":now": now,
+      },
+    }));
+    return true;
+  } catch (err) {
+    if (err.name === "ConditionalCheckFailedException") return false;
+    throw err;
+  }
+}
 
 export const handler = async () => {
-  const today = new Date().toISOString().split("T")[0];
+  if (!SENDER_EMAIL) throw new Error("SENDER_EMAIL environment variable is required.");
+  const today = localDate(TIME_ZONE);
+  const now = Math.floor(Date.now() / 1000);
+  let lastKey;
+  let scanned = 0;
+  let sent = 0;
+  let skipped = 0;
 
-  const result = await docClient.send(new ScanCommand({ TableName: "Reminders" }));
-  const dueReminders = (result.Items || []).filter((item) => item.dueDate === today);
+  do {
+    const result = await docClient.send(new ScanCommand({
+      TableName: TABLE_NAME,
+      ExclusiveStartKey: lastKey,
+      ProjectionExpression: "userId, reminderId, #title, dueDate, recipientEmail, extractedText, notificationStatus, notificationLockExpiresAt",
+      ExpressionAttributeNames: { "#title": "title" },
+    }));
+    lastKey = result.LastEvaluatedKey;
 
-  for (const reminder of dueReminders) {
-    try {
-      await ses.send(
-        new SendEmailCommand({
+    for (const reminder of result.Items || []) {
+      scanned++;
+      if (reminder.dueDate !== today || !reminder.recipientEmail || reminder.notificationStatus === "SENT") {
+        skipped++;
+        continue;
+      }
+
+      const claimed = await claimReminder(reminder, now);
+      if (!claimed) {
+        skipped++;
+        continue;
+      }
+
+      try {
+        await ses.send(new SendEmailCommand({
           Source: SENDER_EMAIL,
-          Destination: { ToAddresses: [SENDER_EMAIL] },
+          Destination: { ToAddresses: [reminder.recipientEmail] },
           Message: {
-            Subject: { Data: `Reminder: ${reminder.title}` },
-            Body: { Text: { Data: `Your reminder "${reminder.title}" is due today.\n\n${reminder.extractedText || ""}` } },
+            Subject: { Data: `Reminder: ${reminder.title}`, Charset: "UTF-8" },
+            Body: { Text: { Data: `Your reminder "${reminder.title}" is due today.\n\n${reminder.extractedText || ""}`, Charset: "UTF-8" } },
           },
-        })
-      );
-      console.log(`Sent email for reminder ${reminder.reminderId}`);
-    } catch (err) {
-      console.error(`Failed to send for ${reminder.reminderId}:`, err.message);
-    }
-  }
+        }));
 
-  return { statusCode: 200, body: `Processed ${dueReminders.length} reminders` };
+        await docClient.send(new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: { userId: reminder.userId, reminderId: reminder.reminderId },
+          UpdateExpression: "SET notificationStatus = :sent, notificationSentAt = :sentAt REMOVE notificationLockExpiresAt",
+          ExpressionAttributeValues: { ":sent": "SENT", ":sentAt": new Date().toISOString() },
+        }));
+        sent++;
+      } catch (err) {
+        console.error("Reminder email failed", { reminderId: reminder.reminderId, name: err.name });
+        await docClient.send(new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: { userId: reminder.userId, reminderId: reminder.reminderId },
+          UpdateExpression: "SET notificationStatus = :pending REMOVE notificationLockExpiresAt",
+          ExpressionAttributeValues: { ":pending": "PENDING" },
+        }));
+      }
+    }
+  } while (lastKey);
+
+  console.log("Reminder notification run complete", { today, scanned, sent, skipped });
+  return { statusCode: 200, body: JSON.stringify({ today, scanned, sent, skipped }) };
 };
