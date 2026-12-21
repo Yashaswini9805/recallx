@@ -104,7 +104,7 @@ This project was built and deployed via the AWS Console for learning purposes. T
 
 ## Security hardening branch
 
-The `hardening/security-reliability` branch contains improved backend validation, per-user verified notification recipients, safer presigned uploads, OCR cleanup and failure status handling, and conditional notification claims. See [docs/SECURITY_AND_DEPLOYMENT.md](docs/SECURITY_AND_DEPLOYMENT.md) for required environment variables, IAM guidance, deployment checks and remaining limitations.
+The `hardening/security-reliability` branch contains improved backend validation, Cognito-verified notification recipients, safer presigned uploads, OCR cleanup and failure status handling, conditional notification claims, OAuth PKCE/state validation, a starter AWS SAM template, per-function dependency manifests, and frontend configuration examples. See [docs/SECURITY_AND_DEPLOYMENT.md](docs/SECURITY_AND_DEPLOYMENT.md) for deployment, IAM, S3 trigger wiring, migration and release checks. Run `bash scripts/validate.sh` for local syntax checks.
 
 ## Recommended next steps
 
