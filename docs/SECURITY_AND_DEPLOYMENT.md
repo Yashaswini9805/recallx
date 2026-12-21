@@ -34,7 +34,7 @@ Create a separate execution role for each Lambda. Do not attach AWS managed Full
 - **getReminders:** `dynamodb:Query` on the Reminders table and its required indexes.
 - **getUploadUrl:** `dynamodb:GetItem` and `dynamodb:UpdateItem` on Reminders; `s3:PutObject` only on the intended upload bucket prefix.
 - **processReceiptOCR:** `s3:GetObject` on the upload bucket prefix; `dynamodb:UpdateItem` on Reminders.
-- **sendReminderNotifications:** `dynamodb:Scan` and `dynamodb:UpdateItem` on Reminders (replace Scan with Query after adding the due-date index); `ses:SendEmail` restricted to the verified sender identity.
+- **sendReminderNotifications:** `dynamodb:Query` on the Reminders table and `DueDateStatusIndex`, plus `dynamodb:UpdateItem` on the table; `ses:SendEmail` restricted to the verified sender identity.
 
 Add CloudWatch Logs permissions for each function. Add an S3 bucket policy that blocks public access and enforces TLS. Configure the S3 trigger to invoke only the OCR function. Review exact resource ARNs and account/region values before deployment.
 
@@ -65,3 +65,37 @@ The OCR function rethrows failures so the S3/Lambda retry and failure-destinatio
 ## Scope and limitations
 
 These changes harden the backend handlers, but they do not by themselves deploy or validate AWS resources. The existing frontend OAuth/token flow, infrastructure-as-code, automated integration tests, monitoring, and scale-oriented due-date index remain follow-up work. Do not describe this repository as production-ready until those items are implemented and tested in the target AWS account.
+
+
+## Infrastructure deployment with AWS SAM
+
+A starter SAM template is provided at `template.yaml`. It creates the DynamoDB table and due-date/status index, private encrypted S3 bucket, API Gateway HTTP API with Cognito JWT authorizer, five Lambda functions, an OCR failure queue, and a daily EventBridge schedule. It deliberately expects an existing Cognito User Pool and a compatible Tesseract Lambda layer ARN.
+
+Before deploying:
+1. Install and configure AWS CLI and AWS SAM CLI for the intended AWS account and region.
+2. Confirm the Cognito app client is a public client with no secret, has authorization-code grant enabled, and allows scopes `openid`, `email`, and `aws.cognito.signin.user.admin`. Add the exact frontend callback and logout URLs.
+3. Set `FrontendOrigin` to the exact HTTPS origin used by the frontend. The default localhost origin is for local development only.
+4. Supply a Tesseract layer ARN built for Node.js 20, Amazon Linux 2023, and x86_64, and verify its binary paths match `TESSERACT_ROOT`.
+5. Build and deploy from the repository root:
+   ```bash
+   sam build
+   sam deploy --guided
+   ```
+   Use the parameter values for `CognitoUserPoolId`, `CognitoClientId`, `SenderEmail`, `TesseractLayerArn`, and `FrontendOrigin`. Review the change set and IAM capabilities before approving deployment.
+6. Copy the `ApiBaseUrl` and `UploadBucketName` stack outputs into the frontend deployment configuration. The API base URL is an output; do not guess it.
+7. Configure the S3 object-created event notification to invoke the `OcrFunctionArn` output. The template grants S3 permission to invoke the function but leaves bucket notification wiring as a post-deployment step to avoid an S3/Lambda circular dependency. Add an `s3:ObjectCreated:*` Lambda notification for the created upload bucket. If the bucket already has notifications, merge the new entry with the existing configuration; do not overwrite other event destinations.
+8. Verify the SES sender identity in the same region and request production access if sending outside the SES sandbox is required.
+
+The SAM template's EventBridge schedule runs at 02:00 UTC (07:30 Asia/Kolkata). Change the cron expression if a different reminder delivery time is desired.
+
+## Existing-table migration
+
+The GSI only contains records with both `dueDate` and `notificationStatus`. Existing reminder items created before this branch may lack `notificationStatus` and `recipientEmail`, so they will not be eligible for notification delivery. Back up the table, then run a reviewed migration that sets `notificationStatus = PENDING` and obtains a verified recipient email for each owner. Do not guess or bulk-copy one person's email to all users. Items without a verified recipient should remain excluded until the user verifies an email.
+
+## OAuth configuration
+
+The frontend now uses authorization code with PKCE (S256), a random state value, and sessionStorage for per-tab token state. The API uses the Cognito access token; the add-reminder function calls Cognito `GetUser` with that token to retrieve the verified email. The app client must allow the `aws.cognito.signin.user.admin` scope. SessionStorage reduces persistence but is still accessible to same-origin JavaScript; for a production system, consider a backend-for-frontend with Secure, HttpOnly, SameSite cookies and a strong Content Security Policy.
+
+## Validation and release gates
+
+Run `node --check` on every Lambda `.mjs` file and the frontend inline script. Run `sam validate --lint` after installing SAM CLI. Deploy to a non-production account and test sign-in, reminder creation, two-user data isolation, upload ownership, OCR success/failure, time-zone boundaries, SES sandbox behavior, duplicate schedule invocation and failure-queue delivery. The template is a starting point and has not been deployed or validated against your AWS account in this change.
