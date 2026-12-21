@@ -266,8 +266,8 @@ Resources:
         DailyReminderSchedule:
           Type: Schedule
           Properties:
-            Schedule: cron(0 2 * * ? *)
-            Description: Run reminder delivery daily at 02:00 UTC (07:30 India time).
+            Schedule: rate(5 minutes)
+            Description: Check today's due reminders every five minutes and retry expired notification claims.
 
   ServerlessHttpApi:
     Type: AWS::Serverless::HttpApi
