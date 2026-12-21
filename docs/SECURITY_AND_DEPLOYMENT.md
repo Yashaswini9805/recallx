@@ -69,7 +69,7 @@ These changes harden the backend handlers, but they do not by themselves deploy 
 
 ## Infrastructure deployment with AWS SAM
 
-A starter SAM template is provided at `template.yaml`. It creates the DynamoDB table and due-date/status index, private encrypted S3 bucket, API Gateway HTTP API with Cognito JWT authorizer, five Lambda functions, an OCR failure queue, and a daily EventBridge schedule. It deliberately expects an existing Cognito User Pool and a compatible Tesseract Lambda layer ARN.
+A starter SAM template is provided at `template.yaml`. It creates a new DynamoDB table and due-date/status index, private encrypted S3 bucket, API Gateway HTTP API with Cognito JWT authorizer, five Lambda functions, an OCR failure queue, and a daily EventBridge schedule. It deliberately expects an existing Cognito User Pool and a compatible Tesseract Lambda layer ARN. The table is named `Reminders`; this template is intended for a fresh/test stack. If your AWS account already has a `Reminders` table, do not deploy this template as-is because CloudFormation cannot simply adopt that existing table. Back it up and plan a CloudFormation resource import or use a reviewed template with a different table name and migration.
 
 Before deploying:
 1. Install and configure AWS CLI and AWS SAM CLI for the intended AWS account and region.
@@ -90,7 +90,7 @@ The SAM template's EventBridge schedule runs at 02:00 UTC (07:30 Asia/Kolkata). 
 
 ## Existing-table migration
 
-The GSI only contains records with both `dueDate` and `notificationStatus`. Existing reminder items created before this branch may lack `notificationStatus` and `recipientEmail`, so they will not be eligible for notification delivery. Back up the table, then run a reviewed migration that sets `notificationStatus = PENDING` and obtains a verified recipient email for each owner. Do not guess or bulk-copy one person's email to all users. Items without a verified recipient should remain excluded until the user verifies an email.
+The GSI only contains records with both `dueDate` and `notificationStatus`. Existing reminder items created before this branch may lack `notificationStatus` and `recipientEmail`, so they will not be eligible for notification delivery. Back up the table, then run a reviewed migration that sets `notificationStatus = PENDING` and obtains a verified recipient email for each owner. Do not guess or bulk-copy one person's email to all users. Items without a verified recipient should remain excluded until the user verifies an email. The notification worker queries the GSI for today's date; it reads all result pages before updating notification status because that status is the GSI sort key.
 
 ## OAuth configuration
 
@@ -99,3 +99,8 @@ The frontend now uses authorization code with PKCE (S256), a random state value,
 ## Validation and release gates
 
 Run `node --check` on every Lambda `.mjs` file and the frontend inline script. Run `sam validate --lint` after installing SAM CLI. Deploy to a non-production account and test sign-in, reminder creation, two-user data isolation, upload ownership, OCR success/failure, time-zone boundaries, SES sandbox behavior, duplicate schedule invocation and failure-queue delivery. The template is a starting point and has not been deployed or validated against your AWS account in this change.
+
+
+## Automated checks included
+
+Run `npm test` for the unit tests covering date validation, allowed upload MIME types, upload size limits, and OCR file signatures. Run `npm run validate` for JavaScript syntax checks, package manifest parsing, and those unit tests. GitHub Actions runs the same validation script on pushes to the hardening branch and pull requests targeting main. These are unit/static checks only; they do not simulate Cognito, DynamoDB, S3, SES, EventBridge or deployed IAM behavior.
