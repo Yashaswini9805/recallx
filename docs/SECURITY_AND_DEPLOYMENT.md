@@ -64,7 +64,7 @@ These changes harden the backend handlers and add a starter SAM template plus fo
 
 ## Infrastructure deployment with AWS SAM
 
-A starter SAM template is provided at `template.yaml`. It creates a new DynamoDB table and due-date/status index, private encrypted S3 bucket, API Gateway HTTP API with Cognito JWT authorizer, five Lambda functions, an OCR failure queue, and a daily EventBridge schedule. It deliberately expects an existing Cognito User Pool and a compatible Tesseract Lambda layer ARN. The table is named `Reminders`; this template is intended for a fresh/test stack. If your AWS account already has a `Reminders` table, do not deploy this template as-is because CloudFormation cannot simply adopt that existing table. Back it up and plan a CloudFormation resource import or use a reviewed template with a different table name and migration.
+A starter SAM template is provided at `template.yaml`. It creates a new DynamoDB table and due-date/status index, private encrypted S3 bucket, API Gateway HTTP API with Cognito JWT authorizer, five Lambda functions, an OCR failure queue, and a daily EventBridge schedule. It deliberately expects an existing Cognito User Pool and a compatible Tesseract Lambda layer ARN. The table name is configurable and defaults to `RecallXReminders`, reducing the chance of colliding with the original `Reminders` table. This template creates a new table for a fresh/test stack; it does not adopt or migrate an existing table. If you need to use existing data, back it up and plan a CloudFormation resource import or a reviewed migration into the new table.
 
 Before deploying:
 1. Install and configure AWS CLI and AWS SAM CLI for the intended AWS account and region.
