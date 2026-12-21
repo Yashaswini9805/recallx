@@ -306,13 +306,14 @@
 
 <div id="toast" class="toast"></div>
 
+<script src="./config.js"></script>
 <script>
 // ---- CONFIGURATION ----
 const CONFIG = {
-  cognitoDomain: "https://ap-south-1wabtq4ydy.auth.ap-south-1.amazoncognito.com",
-  clientId: "7jdm94cpgifht2vms9kupbe0ld",
-  redirectUri: "http://localhost:3000",
-  apiBase: "https://vpmsr6ki33.execute-api.ap-south-1.amazonaws.com"
+  cognitoDomain: window.RECALLX_CONFIG?.cognitoDomain || "https://YOUR_COGNITO_DOMAIN.auth.YOUR_REGION.amazoncognito.com",
+  clientId: window.RECALLX_CONFIG?.clientId || "YOUR_PUBLIC_COGNITO_APP_CLIENT_ID",
+  redirectUri: window.RECALLX_CONFIG?.redirectUri || window.location.origin,
+  apiBase: window.RECALLX_CONFIG?.apiBase || "https://YOUR_API_ID.execute-api.YOUR_REGION.amazonaws.com"
 };
 
 // ---- STATE ----
