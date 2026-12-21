@@ -44,7 +44,7 @@ export const handler = async (event) => {
     // Access-token JWT claims normally do not contain email attributes.
     // Resolve the verified email from Cognito using the caller's own access token.
     const authorization = event.headers?.authorization || event.headers?.Authorization || "";
-    const accessToken = authorization.replace(/^Bearer\\s+/i, "");
+    const accessToken = authorization.replace(/^Bearer\s+/i, "");
     if (!accessToken || accessToken === authorization) {
       return json(401, { error: "A valid Cognito access token is required." });
     }
