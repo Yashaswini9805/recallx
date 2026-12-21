@@ -81,7 +81,7 @@ Before deploying:
 7. Configure the S3 object-created event notification to invoke the `OcrFunctionArn` output. The template grants S3 permission to invoke the function but leaves bucket notification wiring as a post-deployment step to avoid an S3/Lambda circular dependency. Add an `s3:ObjectCreated:*` Lambda notification for the created upload bucket. If the bucket already has notifications, merge the new entry with the existing configuration; do not overwrite other event destinations.
 8. Verify the SES sender identity in the same region and request production access if sending outside the SES sandbox is required.
 
-The SAM template's EventBridge schedule runs at 02:00 UTC (07:30 Asia/Kolkata). Change the cron expression if a different reminder delivery time is desired.
+The SAM template checks today's due reminders every five minutes. This also lets the worker recover expired PROCESSING claims after a failed invocation instead of waiting until the next day. The Lambda lock lasts 15 minutes, so an interrupted notification can be retried after the lock expires.
 
 ## Existing-table migration
 
