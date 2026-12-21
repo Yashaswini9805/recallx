@@ -17,4 +17,7 @@ for file in lambdas/*/package.json; do
   node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$file"
 done
 
-echo "Static syntax checks passed. This does not replace SAM validation or AWS integration tests."
+echo "Running unit tests..."
+npm test
+
+echo "Static checks and unit tests passed. This does not replace SAM validation or AWS integration tests."
