@@ -250,7 +250,7 @@ Resources:
         - Statement:
             - Effect: Allow
               Action:
-                - dynamodb:Scan
+                - dynamodb:Query
                 - dynamodb:UpdateItem
               Resource: !GetAtt RemindersTable.Arn
             - Effect: Allow
@@ -279,3 +279,6 @@ Outputs:
     Value: !Ref RemindersTable
   OcrFailureQueueUrl:
     Value: !Ref OcrFailureQueue
+  OcrFunctionArn:
+    Description: Lambda ARN for configuring the S3 object-created notification after stack deployment.
+    Value: !GetAtt ProcessReceiptOcrFunction.Arn
