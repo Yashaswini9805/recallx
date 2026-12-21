@@ -252,7 +252,9 @@ Resources:
               Action:
                 - dynamodb:Query
                 - dynamodb:UpdateItem
-              Resource: !GetAtt RemindersTable.Arn
+              Resource:
+                - !GetAtt RemindersTable.Arn
+                - !Sub "${RemindersTable.Arn}/index/*"
             - Effect: Allow
               Action: ses:SendEmail
               Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SenderEmail}"
