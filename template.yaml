@@ -6,6 +6,10 @@ Parameters:
   CognitoUserPoolId:
     Type: String
     Description: Existing Cognito User Pool ID in this AWS region.
+  RemindersTableName:
+    Type: String
+    Default: RecallXReminders
+    Description: New DynamoDB table name for this stack; choose a unique name.
   CognitoClientId:
     Type: String
     Description: Public Cognito app client ID (no client secret).
@@ -61,7 +65,7 @@ Resources:
   RemindersTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: Reminders
+      TableName: !Ref RemindersTableName
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: userId
