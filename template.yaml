@@ -1,0 +1,281 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: RecallX serverless reminder and OCR application - deploy only after reviewing docs.
+
+Parameters:
+  CognitoUserPoolId:
+    Type: String
+    Description: Existing Cognito User Pool ID in this AWS region.
+  CognitoClientId:
+    Type: String
+    Description: Public Cognito app client ID (no client secret).
+  SenderEmail:
+    Type: String
+    Description: SES-verified sender identity.
+  TesseractLayerArn:
+    Type: String
+    Description: ARN of a Lambda layer compatible with this runtime and architecture that contains Tesseract and its libraries.
+  FrontendOrigin:
+    Type: String
+    Default: http://localhost:3000
+    Description: Exact frontend origin; replace with the HTTPS production origin before launch.
+  ReminderTimeZone:
+    Type: String
+    Default: Asia/Kolkata
+    Description: IANA timezone used to decide which reminders are due today.
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 15
+    MemorySize: 256
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        REMINDERS_TABLE: !Ref RemindersTable
+    Tracing: Active
+  HttpApi:
+    CorsConfiguration:
+      AllowOrigins:
+        - !Ref FrontendOrigin
+      AllowHeaders:
+        - Authorization
+        - Content-Type
+      AllowMethods:
+        - GET
+        - POST
+        - OPTIONS
+      MaxAge: 600
+    Auth:
+      Authorizers:
+        CognitoJwt:
+          IdentitySource: "$request.header.Authorization"
+          JwtConfiguration:
+            issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPoolId}"
+            audience:
+              - !Ref CognitoClientId
+      DefaultAuthorizer: CognitoJwt
+
+Resources:
+  RemindersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Reminders
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: reminderId
+          AttributeType: S
+        - AttributeName: dueDate
+          AttributeType: S
+        - AttributeName: notificationStatus
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: reminderId
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: DueDateStatusIndex
+          KeySchema:
+            - AttributeName: dueDate
+              KeyType: HASH
+            - AttributeName: notificationStatus
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - !Ref FrontendOrigin
+            AllowedMethods:
+              - PUT
+              - GET
+              - HEAD
+            AllowedHeaders:
+              - "*"
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 3
+
+  OcrFailureQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  AddReminderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/addReminder/
+      Handler: index.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt RemindersTable.Arn
+      Events:
+        AddReminder:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ServerlessHttpApi
+            Path: /reminders
+            Method: POST
+
+  GetRemindersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/getReminders/
+      Handler: index.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource:
+                - !GetAtt RemindersTable.Arn
+                - !Sub "${RemindersTable.Arn}/index/*"
+      Events:
+        GetReminders:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ServerlessHttpApi
+            Path: /reminders
+            Method: GET
+
+  GetUploadUrlFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/getUploadUrl/
+      Handler: index.handler
+      Timeout: 15
+      Environment:
+        Variables:
+          UPLOADS_BUCKET: !Ref UploadBucket
+          MAX_UPLOAD_BYTES: 5242880
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt RemindersTable.Arn
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${UploadBucket.Arn}/*"
+      Events:
+        GetUploadUrl:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ServerlessHttpApi
+            Path: /upload-url
+            Method: POST
+
+  ProcessReceiptOcrFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/processReceiptOCR/
+      Handler: index.handler
+      Timeout: 60
+      MemorySize: 1024
+      Layers:
+        - !Ref TesseractLayerArn
+      Environment:
+        Variables:
+          MAX_OCR_BYTES: 5242880
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "${UploadBucket.Arn}/*"
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt RemindersTable.Arn
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt OcrFailureQueue.Arn
+
+  AllowS3InvokeOcr:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ProcessReceiptOcrFunction
+      Principal: s3.amazonaws.com
+      SourceArn: !GetAtt UploadBucket.Arn
+      SourceAccount: !Ref AWS::AccountId
+
+  OcrAsyncFailureConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref ProcessReceiptOcrFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 2
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt OcrFailureQueue.Arn
+
+  SendReminderNotificationsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/sendReminderNotifications/
+      Handler: index.handler
+      Timeout: 60
+      Environment:
+        Variables:
+          SENDER_EMAIL: !Ref SenderEmail
+          REMINDER_TIME_ZONE: !Ref ReminderTimeZone
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:UpdateItem
+              Resource: !GetAtt RemindersTable.Arn
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SenderEmail}"
+      Events:
+        DailyReminderSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 2 * * ? *)
+            Description: Run reminder delivery daily at 02:00 UTC (07:30 India time).
+
+  ServerlessHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: "$default"
+
+Outputs:
+  ApiBaseUrl:
+    Description: API base URL; set this in the frontend configuration.
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  UploadBucketName:
+    Description: Private S3 bucket used for uploads.
+    Value: !Ref UploadBucket
+  RemindersTableName:
+    Value: !Ref RemindersTable
+  OcrFailureQueueUrl:
+    Value: !Ref OcrFailureQueue
