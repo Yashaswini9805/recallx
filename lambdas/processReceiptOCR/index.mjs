@@ -5,6 +5,7 @@ import { execFileSync } from "child_process";
 import { writeFileSync, readFileSync, unlinkSync } from "fs";
 import { randomUUID } from "crypto";
 import path from "path";
+import { isSupportedImageBuffer } from "./validation.mjs";
 
 const s3 = new S3Client({});
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -38,10 +39,7 @@ async function processRecord(record) {
     }
     const bytes = await object.Body.transformToByteArray();
     const image = Buffer.from(bytes);
-    const isJpeg = image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
-    const isPng = image.length >= 8 && image.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    const isWebp = image.length >= 12 && image.toString("ascii", 0, 4) === "RIFF" && image.toString("ascii", 8, 12) === "WEBP";
-    if (!isJpeg && !isPng && !isWebp) {
+    if (!isSupportedImageBuffer(image)) {
       throw new Error("Uploaded object is not a supported JPEG, PNG or WebP image.");
     }
     writeFileSync(inputPath, image, { mode: 0o600 });
