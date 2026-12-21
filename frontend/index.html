@@ -471,14 +471,17 @@ async function addReminder() {
       const { uploadUrl } = await apiFetch("/upload-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reminderId: created.reminderId, fileName: file.name })
+        body: JSON.stringify({ reminderId: created.reminderId, contentType: file.type, fileSize: file.size })
       });
 
-      await fetch(uploadUrl, {
+      const uploadResponse = await fetch(uploadUrl, {
         method: "PUT",
-        headers: { "Content-Type": "image/jpeg" },
+        headers: { "Content-Type": file.type },
         body: file
       });
+      if (!uploadResponse.ok) {
+        throw new Error("Image upload failed. Please try again.");
+      }
 
       showToast("Reminder added — reading your photo now…");
       setTimeout(loadReminders, 4000);
