@@ -7,7 +7,7 @@ while IFS= read -r file; do
 done < <(find lambdas -type f -name '*.mjs' | sort)
 
 echo "Checking frontend inline JavaScript syntax..."
-tmp_file="$(mktemp)"
+tmp_file="$(mktemp --suffix=.js)"
 trap 'rm -f "$tmp_file"' EXIT
 awk '/<script>/{inside=1; next} /<\/script>/{inside=0} inside' frontend/index.html > "$tmp_file"
 node --check "$tmp_file"
