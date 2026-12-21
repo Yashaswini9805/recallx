@@ -1,8 +1,10 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { randomUUID } from "crypto";
+import { CognitoIdentityProviderClient, GetUserCommand } from "@aws-sdk/client-cognito-identity-provider";
 
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const cognito = new CognitoIdentityProviderClient({});
 const TABLE_NAME = process.env.REMINDERS_TABLE || "Reminders";
 const json = (statusCode, body) => ({
   statusCode,
@@ -39,8 +41,17 @@ export const handler = async (event) => {
       return json(400, { error: "Due date must be a real date in YYYY-MM-DD format." });
     }
 
-    const email = claims.email;
-    if (!email || claims.email_verified !== true && claims.email_verified !== "true") {
+    // Access-token JWT claims normally do not contain email attributes.
+    // Resolve the verified email from Cognito using the caller's own access token.
+    const authorization = event.headers?.authorization || event.headers?.Authorization || "";
+    const accessToken = authorization.replace(/^Bearer\\s+/i, "");
+    if (!accessToken || accessToken === authorization) {
+      return json(401, { error: "A valid Cognito access token is required." });
+    }
+    const user = await cognito.send(new GetUserCommand({ AccessToken: accessToken }));
+    const attributes = Object.fromEntries((user.UserAttributes || []).map((attribute) => [attribute.Name, attribute.Value]));
+    const email = attributes.email;
+    if (!email || attributes.email_verified !== "true") {
       return json(400, { error: "A verified email address is required for reminder notifications." });
     }
 
