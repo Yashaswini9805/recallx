@@ -95,25 +95,25 @@ This project was built and deployed via the AWS Console for learning purposes. T
 
 ## Known limitations (by design, for a learning project)
 
-- **SES sandbox mode** — can currently only send to a single verified address; moving to production requires an AWS support request
+- **SES sandbox mode** — recipient addresses must be verified while the account remains in the SES sandbox; request production access before sending to arbitrary users
 - **IAM must be configured separately** — create and attach the least-privilege policies described in [the security and deployment guide](docs/SECURITY_AND_DEPLOYMENT.md); do not use FullAccess policies
-- **Frontend configuration remains inline** — move public environment-specific settings into a deployment configuration before production use
-- **No infrastructure-as-code yet** — the original stack was built via the AWS Console; Terraform or AWS SAM/CDK is still needed for reproducible deployment
-- **OAuth frontend hardening remains** — implement PKCE and state validation, and review browser token storage before production use
+- **Frontend deployment configuration is external** — copy `frontend/config.example.js` to the ignored `frontend/config.js` and fill in your own Cognito/API values
+- **SAM template is a starter, not a verified deployment** — review `template.yaml`, configure the S3 event notification, and validate in a fresh/test AWS stack
+- **Browser token storage remains a trade-off** — OAuth PKCE and state validation are implemented, but sessionStorage is accessible to same-origin JavaScript; use a backend-for-frontend for stronger production isolation
 - **Notification delivery is not exactly-once** — conditional claims reduce duplicate sends, but an outbox/queue and reconciliation are recommended for stronger guarantees
 
 ## Security hardening branch
 
 The `hardening/security-reliability` branch contains improved backend validation, Cognito-verified notification recipients, safer presigned uploads, OCR cleanup and failure status handling, conditional notification claims, OAuth PKCE/state validation, a starter AWS SAM template, per-function dependency manifests, and frontend configuration examples. See [docs/SECURITY_AND_DEPLOYMENT.md](docs/SECURITY_AND_DEPLOYMENT.md) for deployment, IAM, S3 trigger wiring, migration and release checks. Run `bash scripts/validate.sh` for local syntax checks.
 
-## Recommended next steps
+## Release gates still outstanding
 
-- Implement OAuth PKCE and state validation in the frontend; review token storage
-- Add AWS SAM/Terraform/CDK infrastructure definitions
-- Add automated unit and integration tests
-- Add a due-date DynamoDB index and replace the notification table scan for larger workloads
-- Configure CloudWatch alarms, retries and an SQS dead-letter queue/failure destination
-- Deploy to a test AWS account and run the two-user isolation and end-to-end test plan
+- Run `npm test` and `npm run validate`; review the GitHub Actions result
+- Run `sam validate --lint` and resolve any template validation findings
+- Deploy only to a fresh/test AWS stack after confirming the Cognito scopes, Tesseract layer, SES identity and frontend origin
+- Configure the S3 object-created notification as described in the deployment guide
+- Run end-to-end tests with two separate Cognito users, then verify OCR, SES delivery, retries and the failure queue
+- Add CloudWatch alarms/dashboards and a production-grade notification outbox or reconciliation process before claiming production readiness
 
 ## What I learned
 
