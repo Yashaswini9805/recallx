@@ -21,3 +21,5 @@ jobs:
           use-installer: true
       - name: Validate AWS SAM template
         run: sam validate --lint --template-file template.yaml
+      - name: Build Lambda packages with SAM
+        run: sam build --template-file template.yaml
