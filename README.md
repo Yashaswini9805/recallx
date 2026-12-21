@@ -96,18 +96,24 @@ This project was built and deployed via the AWS Console for learning purposes. T
 ## Known limitations (by design, for a learning project)
 
 - **SES sandbox mode** — can currently only send to a single verified address; moving to production requires an AWS support request
-- **Broad IAM permissions** — Lambdas use managed `FullAccess` policies for simplicity; a production version would scope these to least-privilege
-- **Hardcoded config** — the frontend has config values inline rather than in environment variables
-- **No infrastructure-as-code** — everything was built via the AWS Console; a next step would be defining this in Terraform or AWS SAM/CDK for reproducibility
-- **Single notification recipient** — emails currently go to one hardcoded address rather than each user's own email
+- **IAM must be configured separately** — create and attach the least-privilege policies described in [the security and deployment guide](docs/SECURITY_AND_DEPLOYMENT.md); do not use FullAccess policies
+- **Frontend configuration remains inline** — move public environment-specific settings into a deployment configuration before production use
+- **No infrastructure-as-code yet** — the original stack was built via the AWS Console; Terraform or AWS SAM/CDK is still needed for reproducible deployment
+- **OAuth frontend hardening remains** — implement PKCE and state validation, and review browser token storage before production use
+- **Notification delivery is not exactly-once** — conditional claims reduce duplicate sends, but an outbox/queue and reconciliation are recommended for stronger guarantees
 
-## What I'd do next
+## Security hardening branch
 
-- Move to Terraform/CDK so the whole stack is reproducible and version-controlled
-- Scope IAM roles to least-privilege per function
-- Pull recipient email from the authenticated user's Cognito attributes instead of hardcoding it
-- Move the frontend to S3 + CloudFront with a real domain
-- Add CloudWatch alarms on Lambda errors and a dead-letter queue for failed OCR jobs
+The `hardening/security-reliability` branch contains improved backend validation, per-user verified notification recipients, safer presigned uploads, OCR cleanup and failure status handling, and conditional notification claims. See [docs/SECURITY_AND_DEPLOYMENT.md](docs/SECURITY_AND_DEPLOYMENT.md) for required environment variables, IAM guidance, deployment checks and remaining limitations.
+
+## Recommended next steps
+
+- Implement OAuth PKCE and state validation in the frontend; review token storage
+- Add AWS SAM/Terraform/CDK infrastructure definitions
+- Add automated unit and integration tests
+- Add a due-date DynamoDB index and replace the notification table scan for larger workloads
+- Configure CloudWatch alarms, retries and an SQS dead-letter queue/failure destination
+- Deploy to a test AWS account and run the two-user isolation and end-to-end test plan
 
 ## What I learned
 
