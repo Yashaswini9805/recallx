@@ -1,57 +1,91 @@
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { writeFileSync, readFileSync, unlinkSync } from "fs";
+import { randomUUID } from "crypto";
+import path from "path";
 
 const s3 = new S3Client({});
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const TABLE_NAME = process.env.REMINDERS_TABLE || "Reminders";
+const LAYER_ROOT = process.env.TESSERACT_ROOT || "/opt/aws-lambda-tesseract-layer-main/ready-to-use/amazonlinux-2023";
+const MAX_FILE_BYTES = Number(process.env.MAX_OCR_BYTES || 5 * 1024 * 1024);
 
-const LAYER_ROOT = "/opt/aws-lambda-tesseract-layer-main/ready-to-use/amazonlinux-2023";
+function cleanup(filePath) {
+  try { unlinkSync(filePath); } catch (err) {
+    if (err.code !== "ENOENT") console.warn("Temporary file cleanup failed", { name: err.name });
+  }
+}
 
-export const handler = async (event) => {
-  const record = event.Records[0];
-  const bucket = record.s3.bucket.name;
-  const key = decodeURIComponent(record.s3.object.key.replace(/\+/g, " "));
+async function processRecord(record) {
+  const bucket = record?.s3?.bucket?.name;
+  const key = decodeURIComponent((record?.s3?.object?.key || "").replace(/\+/g, " "));
+  const [userId, reminderId, fileName] = key.split("/");
+  if (!bucket || !userId || !reminderId || !fileName || key.split("/").length !== 3) {
+    throw new Error("Invalid upload object key.");
+  }
 
-  const [userId, reminderId] = key.split("/");
-
-  const tmpImagePath = `/tmp/input_${Date.now()}`;
-  const tmpOutputBase = `/tmp/output_${Date.now()}`;
+  const suffix = randomUUID();
+  const inputPath = path.join("/tmp", `recallx-input-${suffix}`);
+  const outputBase = path.join("/tmp", `recallx-output-${suffix}`);
+  const outputPath = `${outputBase}.txt`;
 
   try {
-    const obj = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-    const bytes = await obj.Body.transformToByteArray();
-    writeFileSync(tmpImagePath, Buffer.from(bytes));
+    const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    if (!object.Body || !object.ContentLength || object.ContentLength > MAX_FILE_BYTES) {
+      throw new Error("Uploaded image is empty or exceeds the configured size limit.");
+    }
+    const bytes = await object.Body.transformToByteArray();
+    writeFileSync(inputPath, Buffer.from(bytes), { mode: 0o600 });
 
-    process.env.PATH = `${process.env.PATH}:${LAYER_ROOT}/bin`;
-    process.env.LD_LIBRARY_PATH = `${LAYER_ROOT}/lib`;
-    process.env.TESSDATA_PREFIX = `${LAYER_ROOT}/tesseract/share/tessdata`;
-
-    execSync(`${LAYER_ROOT}/bin/tesseract ${tmpImagePath} ${tmpOutputBase}`, {
-      env: process.env,
+    const env = {
+      ...process.env,
+      PATH: `${process.env.PATH || ""}:${LAYER_ROOT}/bin`,
+      LD_LIBRARY_PATH: `${LAYER_ROOT}/lib`,
+      TESSDATA_PREFIX: `${LAYER_ROOT}/tesseract/share/tessdata`,
+    };
+    execFileSync(`${LAYER_ROOT}/bin/tesseract`, [inputPath, outputBase], {
+      env,
+      timeout: 45000,
+      stdio: ["ignore", "ignore", "pipe"],
     });
 
-    const extractedText = readFileSync(`${tmpOutputBase}.txt`, "utf8");
-
-    await docClient.send(
-      new UpdateCommand({
-        TableName: "Reminders",
-        Key: { userId, reminderId },
-        UpdateExpression: "SET extractedText = :text, ocrStatus = :status",
-        ExpressionAttributeValues: {
-          ":text": extractedText,
-          ":status": "completed",
-        },
-      })
-    );
-
-    unlinkSync(tmpImagePath);
-    unlinkSync(`${tmpOutputBase}.txt`);
-
-    return { statusCode: 200, body: "OCR completed: " + extractedText };
+    const extractedText = readFileSync(outputPath, "utf8").slice(0, 20000);
+    await docClient.send(new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: { userId, reminderId },
+      UpdateExpression: "SET extractedText = :text, ocrStatus = :status, ocrUpdatedAt = :updated",
+      ExpressionAttributeValues: {
+        ":text": extractedText,
+        ":status": extractedText.trim() ? "completed" : "no_text_found",
+        ":updated": new Date().toISOString(),
+      },
+      ConditionExpression: "attribute_exists(userId)",
+    }));
   } catch (err) {
-    console.error("OCR Error:", err.message);
-    return { statusCode: 500, body: "Error: " + err.message };
+    console.error("OCR processing failed", { key, name: err.name });
+    try {
+      await docClient.send(new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { userId, reminderId },
+        UpdateExpression: "SET ocrStatus = :status, ocrUpdatedAt = :updated",
+        ExpressionAttributeValues: { ":status": "failed", ":updated": new Date().toISOString() },
+        ConditionExpression: "attribute_exists(userId)",
+      }));
+    } catch (updateErr) {
+      console.error("Unable to save OCR failure status", { name: updateErr.name });
+    }
+    throw err;
+  } finally {
+    cleanup(inputPath);
+    cleanup(outputPath);
   }
+}
+
+export const handler = async (event) => {
+  const records = event?.Records || [];
+  if (!records.length) return { statusCode: 400, body: "No S3 records supplied." };
+  for (const record of records) await processRecord(record);
+  return { statusCode: 200, body: JSON.stringify({ processed: records.length }) };
 };
