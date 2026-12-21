@@ -50,6 +50,7 @@ export const handler = async () => {
   let sent = 0;
   let skipped = 0;
 
+  const dueReminders = [];
   do {
     const result = await docClient.send(new QueryCommand({
       TableName: TABLE_NAME,
@@ -60,9 +61,13 @@ export const handler = async () => {
       ProjectionExpression: "userId, reminderId, #title, dueDate, recipientEmail, extractedText, notificationStatus, notificationLockExpiresAt",
       ExpressionAttributeNames: { "#title": "title" },
     }));
+    dueReminders.push(...(result.Items || []));
     lastKey = result.LastEvaluatedKey;
+  } while (lastKey);
 
-    for (const reminder of result.Items || []) {
+  // Read all pages before changing the GSI sort-key status; otherwise a status
+  // update during pagination could move an item and make page traversal unstable.
+  for (const reminder of dueReminders) {
       scanned++;
       const lockExpired = reminder.notificationStatus === "PROCESSING" &&
         Number(reminder.notificationLockExpiresAt || 0) < now;
@@ -104,8 +109,7 @@ export const handler = async () => {
           ExpressionAttributeValues: { ":pending": "PENDING" },
         }));
       }
-    }
-  } while (lastKey);
+  }
 
   console.log("Reminder notification run complete", { today, scanned, sent, skipped });
   return { statusCode: 200, body: JSON.stringify({ today, scanned, sent, skipped }) };
