@@ -70,7 +70,7 @@ Before deploying:
 1. Install and configure AWS CLI and AWS SAM CLI for the intended AWS account and region.
 2. Confirm the Cognito app client is a public client with no secret, has authorization-code grant enabled, and allows scopes `openid`, `email`, and `aws.cognito.signin.user.admin`. Add the exact frontend callback and logout URLs.
 3. Set `FrontendOrigin` to the exact HTTPS origin used by the frontend. The default localhost origin is for local development only.
-4. Supply a Tesseract layer ARN built for Node.js 20, Amazon Linux 2023, and x86_64, and verify its binary paths match `TESSERACT_ROOT`.
+4. Supply a Tesseract layer ARN built for Node.js 24, Amazon Linux 2023, and x86_64, and verify its binary paths match `TESSERACT_ROOT`.
 5. Build and deploy from the repository root:
    ```bash
    sam build
